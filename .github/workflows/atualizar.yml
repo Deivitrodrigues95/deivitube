@@ -1,0 +1,83 @@
+# Roda o gerador do DEIVIT TUBE na nuvem do GitHub (sem PC ligado).
+# O gerador vem trancado em gerador.tar.gz.enc; senha e chave de assinatura ficam nos segredos.
+# Este arquivo é enviado pelo enviar_nuvem.py (Documents\SMARTTUBE-PRIV8\nuvem).
+name: Atualizar DEIVIT TUBE
+
+on:
+  schedule:
+    - cron: "0 10 * * *"   # todo dia 07:00 de Brasília (10:00 UTC)
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "verificar = só se o autor lançou versão nova | teste = gera e sobe na release teste | publicar = gera e publica agora"
+        type: choice
+        default: verificar
+        options: [verificar, teste, publicar]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: atualizar
+  cancel-in-progress: false
+
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Preparar ferramentas
+        run: |
+          sudo apt-get install -y -qq fonts-liberation > /dev/null || true
+          pip install -q pillow
+
+      - name: Abrir o gerador
+        env:
+          SENHA_GERADOR: ${{ secrets.SENHA_GERADOR }}
+          CHAVE_JKS: ${{ secrets.CHAVE_JKS }}
+          CHAVE_SENHA: ${{ secrets.CHAVE_SENHA }}
+        run: |
+          mkdir gerador
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in gerador.tar.gz.enc -pass env:SENHA_GERADOR | tar xz -C gerador
+          mkdir -p gerador/chave
+          printf '%s' "$CHAVE_JKS" | base64 -d > gerador/chave/priv8tube.jks
+          printf '%s' "$CHAVE_SENHA" > gerador/chave/senha.txt
+
+      - name: Conferir e publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIV8_ESTADO: ${{ github.workspace }}/estado.json
+          MODO: ${{ inputs.modo || 'verificar' }}
+        run: |
+          cd gerador
+          case "$MODO" in
+            teste) ARG=--teste ;;
+            publicar) ARG=--publicar ;;
+            *) ARG= ;;
+          esac
+          python atualizar.py $ARG
+
+      - name: Guardar o estado
+        run: |
+          if ! git diff --quiet -- estado.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add estado.json
+            git commit -q -m "estado: $(date +%F)"
+            git push -q
+          fi
+
+      - name: Apagar a chave da máquina
+        if: always()
+        run: rm -rf gerador/chave

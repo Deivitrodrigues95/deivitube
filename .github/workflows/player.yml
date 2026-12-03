@@ -1,0 +1,38 @@
+# Primeiro vídeo rápido no DEIVIT TUBE: faz na nuvem o "player preprocessado" dos decifradores
+# de links (o app levava dezenas de segundos na TV box) e publica player_pronto.json.gz na
+# release "latest", ao lado do versao_<app>.json. Só regrava quando o YouTube troca o player.
+# Este arquivo é enviado pelo enviar_nuvem.py (Documents\SMARTTUBE-PRIV8\nuvem).
+name: Player pronto
+
+on:
+  schedule:
+    - cron: "17 * * * *"   # de hora em hora (o YouTube troca o player sem aviso)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: player
+  cancel-in-progress: false
+
+jobs:
+  player:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Gerar e publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download latest -p player_pronto.json.gz -O anterior.json.gz -R "$GITHUB_REPOSITORY" || true
+          node player/player_pronto.js player/nsigsolver player_pronto.json.gz anterior.json.gz
+          if [ -f player_pronto.json.gz ]; then
+            gh release upload latest player_pronto.json.gz --clobber -R "$GITHUB_REPOSITORY"
+          fi
